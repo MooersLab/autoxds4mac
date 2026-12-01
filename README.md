@@ -4,17 +4,19 @@
 
 # autoxds4mac
 
-autoxds4mac is a port of the SSRL `autoxds` data-processing scripts from tcsh
+`autoxds4mac` is a port of the SSRL `autoxds` data-processing scripts from tcsh
 on Linux to bash on macOS. One command takes a set of X-ray diffraction images
 through indexing, integration, and scaling with XDS, and then through
 POINTLESS, AIMLESS, and TRUNCATE to merged structure-factor amplitudes in an
 MTZ file. The scripts are for macromolecular crystallographers who collect data
-at SSRL or with similar detectors and want to process the data on a Mac.
+at SSRL or with similar detectors and want to process the data on a Mac after data collection.
+This package is useful when you need to reprocess data long after it has been removed from SSRL's SMB server, or if you have been asked to remove your images from SSRL's SMB server because their global free disk space is getting too low.
 
 ## Features
 
 - Process a whole data set with one command that needs only the name of the
   first image.
+- Can pass 
 - Run with the bash 3.2 that ships with macOS, so you do not need to install
   tcsh or a newer bash.
 - Read image headers with `getImgHeader.py`, a Python stand-in for the SSRL
@@ -48,7 +50,7 @@ The SHELX programs (`shelxc`, `shelxd`, and `shelxe`) are needed only for the
 
 ## Installation
 
-The tutorial below takes you from an empty Mac to a first processed data set.
+The tutorial below takes you from an empty Mac to your first processed dataset.
 You can skip any step that you have already completed.
 
 ### Step 1. Install XDS
@@ -192,6 +194,8 @@ autoxds.sh images/lyso_1_0001.cbf -last 180 -highres 1.8 -lowres 30 -friedel fal
 
 ### Options of autoxds.sh
 
+Invoke a list of options by entering `autoxds.sh -help`.
+
 | Option | Argument | Description |
 |:-------|:---------|:------------|
 | `-last` | image number | Last image to process. Defaults to the last image in the directory. |
@@ -241,6 +245,8 @@ Choose the data sets yourself, and set the resolution limit.
 ```bash
 multiscale.sh -data lyso_1_xds -data lyso_2_xds -highres 2.0 -mergedir merge12
 ```
+
+Invoke a list of options by entering `multiscale.sh -help`.
 
 | Option | Argument | Description |
 |:-------|:---------|:------------|
@@ -339,6 +345,18 @@ XDS_H5_PLUGIN=/usr/local/lib64/dectris-neggia-Apple-arm64.so \
 | `Autoindex failed catastrophically` | Read `IDXREF.LP`. Supply `-cell` and `-symm`, or edit `XDS.INP` and run `xds_par` by hand. |
 | `The detector is not recognized.` in `XDS.INP` | The detector is not one that `calc_origin.pl` knows. See [Limitations](#limitations). |
 
+
+## Pro Tip
+
+I map script names to the aliases `axds` and `mscale` to reduce typing.
+
+Example for my setup; customize for yours.
+
+```bash
+alias axds='~/software/autoxds/autoxds.sh'
+alias mscale='~/software/autoxds/multiscale.sh'
+```
+
 ## Contributing
 
 Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md)
@@ -377,7 +395,7 @@ Board of Regents of the University of Oklahoma Health Sciences Center.
 ## Acknowledgments
 
 - Ana Gonzalez, Yingssu Tsai, and their colleagues at the Stanford Synchrotron
-  Radiation Lightsource wrote the original `autoxds`, `multiscale`, and helper
+  Radiation Lightsource (SSRL) wrote the original `autoxds`, `multiscale`, and helper
   scripts.
 - [XDS](https://xds.mr.mpg.de/) by Wolfgang Kabsch does the indexing,
   integration, and scaling.
