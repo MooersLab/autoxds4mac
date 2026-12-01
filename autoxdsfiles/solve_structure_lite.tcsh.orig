@@ -1,0 +1,252 @@
+#!/bin/tcsh -f
+# Fast phasing script
+#
+
+if (${#argv} == 0 ) then 
+
+    echo " "
+    echo " ERROR: input mtz not specified, exiting. "
+    echo " "
+    echo " Usage:" ${0} " mtzin [mtzin2] [mtzin3]  [options] "
+    #echo " For more information, type " ${0} " -help "
+    echo " "
+
+    exit
+endif
+
+set mtzin = 
+set ntry = 50
+set anomatom = s
+set natom = 8
+set mind = 3.5
+if ($anomatom =~ [sS]) set mind = 1.5
+set cell = 
+set spag =
+set solvent = 0.5
+echo
+set num = 1
+while ($num <= ${#argv})
+     if ( "$argv[$num]" =~ "*.mtz") then
+	set mtzin = ($mtzin $argv[$num])
+     endif
+     if ( "$argv[$num]" == "-symm") then
+	@ numm = ${num} + 1
+	set spag = $argv[$numm]
+	if ("$spag" =~ [PCRHI][1-9]* ) then
+	else	   
+	    echo "Wrong format for the space group" 
+	    exit
+	endif
+        echo "Supplied space group: $spag"
+    endif
+    if ( "$argv[$num]" == "-cell") then
+	set cellparams = 1
+	set cell =
+        while ($cellparams < 7)
+	    @ numm = ${num} + ${cellparams}
+	    if ("$argv[$numm]" =~ [a-z]* ) then
+		echo "Cell parameter $cellparams must be a number" 
+		exit
+	    endif
+	    set cell = ($cell $argv[$numm]) 
+            @ cellparams = ${cellparams} + 1
+	end
+        echo "Supplied cell parameters: $cell"
+    endif
+    if ( "$argv[$num]" == "-natom") then
+	@ numm = ${num} + 1
+	set natom = $argv[$numm]
+	if ("$natom" =~ [^0-9]* ) then
+	    echo "The number of anomalous scattering atoms must be a digit" 
+	    exit
+	endif
+        echo "Supplied number of anomalous scattererers: $natom"
+    endif
+     if ( "$argv[$num]" == "-ntry") then
+	@ numm = ${num} + 1
+	set ntry = $argv[$numm]
+	if ("$ntry" =~ [^0-9]* ) then
+	    echo "The number of tries to solve the substructure must be a digit" 
+	    exit
+	endif
+        echo "Number of tries to solve the substructure: $ntry"
+    endif
+    if ( "$argv[$num]" == "-anomatom") then
+	@ numm = ${num} + 1
+	set anomatom = $argv[$numm]
+	if ("$anomatom" =~ [^aA-zZ]* ) then
+	    echo "Give the symbol of the main anomalous scattering atoms" 
+	    exit
+	endif
+        echo "Anomalous scattererer: $anomatom"
+    endif
+ 
+    @ num = ${num} + 1
+end
+
+echo "Input mtz: $mtzin"
+
+if !(-e $1) then 
+    echo "Input file $1 does not exist or cannot be opened"
+    exit
+endif
+
+if ("$cell" == "") then
+    set cell = `mtzdmp $1 | awk '/Dataset ID/ {i = 7;next}; {if(i) {i--; if (NF == 6) print}}'`
+    echo "Unit cell extracted from input file: $cell"
+endif
+if ("$spag" == "") then
+    set spag = `mtzdmp $1 | awk  -F "'" '/Space group/ {print $2}' | sed 's/[ ]//g'`
+    echo "Space group extracted from input file: $spag"
+endif
+
+if (${#mtzin} == 1) then 
+
+    set mtzpath = $1
+
+    set mtzroot = `echo $mtzpath:t:r | sed 's/_\(truncate\|aimless\)//'`
+    set workdir = `dirname $mtzpath`
+    
+    cd $workdir
+
+    echo "mtz2various hklin $mtzpath:t hklout ${mtzroot:t}.sca <<EOF> ${mtzroot:t}_mtz2various.log " > mtz2various.com
+    echo "OUTPUT SCALEPACK" >> mtz2various.com
+    echo "LABIN  -" >> mtz2various.com
+    echo "I(+)=I(+) -" >> mtz2various.com
+    echo "SIGI(+)=SIGI(+) -" >> mtz2various.com
+    echo "I(-)=I(-) -" >> mtz2various.com
+    echo "SIGI(-)=SIGI(-)" >> mtz2various.com
+    echo "END" >> mtz2various.com
+    echo "EOF" >> mtz2various.com
+
+    source mtz2various.com
+    echo
+    echo "TRUNCATE output transformed to Scalepack format. See $workdir/${mtzroot:t}_mtzvarious.log"
+
+    echo
+    echo "Running shelxc"
+    echo "shelxc ${mtzroot:t} <<EOF> ${mtzroot:t}_shelxc.log" > shelxc.com
+    echo "SAD ${mtzroot:t}.sca" >> shelxc.com
+    echo "CELL $cell" >> shelxc.com
+    echo "SPAG $spag" >> shelxc.com
+    echo "FIND $natom" >> shelxc.com
+    echo "MIND -$mind 3" >> shelxc.com
+    echo "NTRY $ntry" >> shelxc.com
+    echo "SFAC $anomatom" >> shelxc.com 
+    echo "EOF" >> shelxc.com
+else
+
+    foreach file ($mtzin)
+     if !(-e $file) then  
+	echo "Input file $file does not exist or cannot be opened"
+	exit    
+    
+    endif
+    set isxds = `mtzdmp $file |grep 'From AIMLESS'`
+    if ("$isxds" != "") then 
+	echo "Sorry, only output files from pointless are allowed for MAD"
+	exit
+     endif
+     end
+     set mtzroot = `echo $file:t:r | sed 's/_E[1-3]_xds//'`
+     set workdir = $mtzroot
+     if !(-e $workdir) mkdir $workdir
+         
+     cd $workdir
+     echo
+     echo "Results are stored in the directory $workdir"
+     #Prepare input files
+     echo "pointless -c HKLOUT ${mtzroot:t}.mtz <<EOF > ${mtzroot:t}_pointless.log" > pointless.com 
+     echo "aimless HKLIN ${mtzroot:t}.mtz HKLOUT ${mtzroot:t}_aimless.mtz \\" > aimless.com
+     echo "SCALES ${mtzroot:t}_aimless.scales ROGUEPLOT ${mtzroot:t}_aimless.rogueplot ROGUES ${mtzroot:t}_aimless.rogues \\" >> aimless.com
+     echo "NORMPLOT ${mtzroot:t}_aimless.normplot ANOMPLOT ${mtzroot:t}_aimless.anom CORRELPLOT ${mtzroot:t}_aimless.correlplot <<EOF> ${mtzroot:t}_aimless.log" >> aimless.com
+     #echo "base crystal ${mtzroot:t}_E1 dataset l1" >> aimless.com
+     echo "anomalous on" >> aimless.com
+     echo "END" >> aimless.com
+     echo "EOF" >> aimless.com
+     if (-e mtz2various.com) rm mtz2various.com
+
+     @ i = 1
+     while ($i <= $#mtzin )
+     echo "name project ${mtzroot:t} crystal ${mtzroot:t} dataset l${i}" >> pointless.com 
+     echo "HKLIN ../$mtzin[$i]" >> pointless.com 
+    echo "mtz2various hklin ${mtzroot:t}_aimless_l${i} hklout ${mtzroot:t}_l${i}.sca <<EOF> ${mtzroot:t}_l${i}_mtz2various.log " >> mtz2various.com
+    echo "OUTPUT SCALEPACK" >> mtz2various.com
+    echo "LABIN  -" >> mtz2various.com
+    echo "I(+)=I(+) -" >> mtz2various.com
+    echo "SIGI(+)=SIGI(+) -" >> mtz2various.com
+    echo "I(-)=I(-) -" >> mtz2various.com
+    echo "SIGI(-)=SIGI(-)" >> mtz2various.com
+    echo "END" >> mtz2various.com
+    echo "EOF" >> mtz2various.com
+
+     @ i++
+     continue
+     end
+
+     echo "SYMM $spag" >> pointless.com
+     echo "END" >> pointless.com
+     echo "EOF" >> pointless.com
+     echo
+     echo "Running pointless on all input files"
+     source pointless.com
+     echo
+     echo "Pointless finished. See $workdir/${mtzroot:t}_pointless.log"
+     echo
+     echo "Running aimless to scale all input files"
+     source aimless.com
+     echo
+     echo "Aimless finished. See $workdir/${mtzroot:t}_aimless.log"
+     echo
+     echo "Running mtz2various to covert format for input to shelx"
+     source mtz2various.com
+     set mtz2variouslog = `ls ../$workdir/*mtz2various.log | sed 's/..\///'`
+     echo
+     echo "Mtz2various finished. See ${workdir}/${mtz2variouslog} "
+    echo
+    echo "Running shelxc"
+    echo "shelxc ${mtzroot:t} <<EOF> ${mtzroot:t}_shelxc.log" > shelxc.com
+    echo "PEAK ${mtzroot:t}_l1.sca" >> shelxc.com
+    echo "HREM ${mtzroot:t}_l2.sca" >> shelxc.com
+    echo "INFL ${mtzroot:t}_l3.sca" >> shelxc.com
+    echo "CELL $cell" >> shelxc.com
+    echo "SPAG $spag" >> shelxc.com
+    echo "FIND $natom" >> shelxc.com
+    echo "MIND -$mind" >> shelxc.com
+    echo "NTRY $ntry" >> shelxc.com
+    #echo "SKIP 0.7" >> shelxc.com
+    echo "SFAC $anomatom" >> shelxc.com 
+    echo "EOF" >> shelxc.com
+
+endif
+
+source shelxc.com
+echo
+echo "Shelxc finished. See $workdir/${mtzroot:t}_shelxc.log"
+
+echo
+echo "Running shelxd"
+echo "shelxd ${mtzroot:t}_fa > ${mtzroot:t}_shelxd.log" > shelxd.com
+source shelxd.com
+echo
+echo "Shelxd finished. See $workdir/${mtzroot:t}_shelxd.log"
+echo "Heavy atom sites: $workdir/${mtzroot:t}_fa.pdb"
+
+echo
+echo "Running shelxe. Will try to trace a polyalanine structure in both hands."
+echo "This will take some minutes"
+
+echo "shelxe ${mtzroot:t} ${mtzroot:t}_fa -s$solvent -m20 -h -a2 > ${mtzroot:t}_shelxe.log" > shelxe.com
+source shelxe.com
+echo "One hand traced, one more to go"
+echo "shelxe ${mtzroot:t} ${mtzroot:t}_fa -s$solvent -m20 -h -a2 -i > ${mtzroot:t}_shelxe_i.log" > shelxe_i.com
+source shelxe_i.com
+
+echo
+echo "Shelxe finished. See $workdir/${mtzroot:t}_shelxe.log and $workdir/${mtzroot:t}_shelxe_i.log"
+set pseudofree = `grep "Pseudo-free CC" ${mtzroot:t}_shelxe.log |awk -F "Pseudo-free CC =" '{print $2}'`
+set pseudofreei =  `grep "Pseudo-free CC" ${mtzroot:t}_shelxe_i.log |awk -F "Pseudo-free CC =" '{print $2}'`
+echo "CC for direct and inverse hand: $pseudofree and $pseudofreei" 
+echo "Output PDBs: $workdir/${mtzroot:t}.pdb and $workdir/${mtzroot:t}_i.pdb"
+
+exit

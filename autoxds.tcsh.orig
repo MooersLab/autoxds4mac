@@ -1,0 +1,704 @@
+#!/bin/tcsh -f
+# XDS  processing script 
+#
+#To do:
+#check that images used in spotrange exist in disk, 
+
+set XDS_PATH = `which xds_par`
+if ("$XDS_PATH" == "xds_par: Command not found.") then 
+    echo "xds_par cannot be found on this computer. Make sure that you are working on one of the data processing servers." 
+    exit
+endif 
+set XDS_HOME = "/home/sw/utils/autoxds"
+set options = (-last  -symm  -cell  -highres  -lowres  -friedel -merge  -wait -help)
+if (${#argv} == 0 ) then 
+
+    echo " "
+    echo " ERROR: image name not specified, exiting. "
+    echo " "
+    echo " Usage:" ${0} " imagename [options] "
+    echo " The options are: $options"
+    echo " For more information, type " ${0} " -help "
+    echo " "
+
+    exit
+endif
+
+## The following parses the input, prints the help and does a primitive sanity check
+  
+
+#defaults
+
+set arguments = 
+set friedel = "TRUE"
+set merge = "TRUE"
+set full = 0
+set lowres = 40
+set highres = 0
+set sgnumber = 0
+set sym = "SPACE_GROUP_NUMBER= $sgnumber"
+set cell = 
+set unitcell =
+set isigma = 
+set copysg =
+set anom =
+set scale = aimless
+set waitmessage =
+set wait =
+set phasing =
+
+set num = 1
+while ($num <= ${#argv})
+    if ( "$argv[$num]" == "-help"  ) then
+	echo 
+	echo "${0} must be provided at least with the first image name in the data set (preceded by the directory path)"
+	echo "Optional input: "
+	echo "-last    followed by last image to be processed. Defaults to last image in directory"
+        echo "-full    Reprocesses the data using the refined parameters from the CORRECT step"
+        echo "-symm    followed by space group *number*. NOTE: This option is only used if the unit cell is supplied"
+	echo "         If the cell is given, the space group will be used for indexing and integration. The space "
+        echo "         group will *not* be changed by POINTLESS"
+        echo "-cell    followed by a b c alpha beta gamma"
+        echo "-highres followed by high resolution limit. Defaults to no limit"
+        echo "-lowres  followed by low resolution limit. Defaults to  40 A"
+	echo "-isigma  followed by I/SigmaI cutoff (applied after a first round of scaling)."
+        echo "-friedel followed by  true (default) or false (for anomalous data)."
+        echo "-merge   followed by true (default) or false (output unmerged reflections). NOTE: this"
+        echo "         option only has an effect if you use the XDSCONV script to transform to SHELX/CNS format"
+        #echo "-scala   uses SCALA for scaling and merging reflections instead of AIMLESS, which is the default since Sep 2013"
+        echo "-wait    followed by the number of seconds to wait for the next image in the data set. Defaults to the exposure time plus 10 seconds"      
+	echo
+	exit
+    endif 
+
+    if ( "$argv[$num]" == "-last"  ) then
+        @ numm = ${num} + 1
+        set endimage = $argv[$numm]
+        set arguments = ($arguments -last $endimage)
+        if ("$endimage" =~ [a-z]* ) then
+	    echo "Last image must be a number" 
+	    exit
+	endif
+    endif 
+    if ( "$argv[$num]" == "-symm") then
+	@ numm = ${num} + 1
+	set sgnumber = $argv[$numm]
+ 	set sym = "SPACE_GROUP_NUMBER= $sgnumber"
+	set copysg = "-c"
+	if ("$sgnumber" =~ [a-z]* ) then
+	    echo "Space group must be a number" 
+	    exit
+	endif
+    endif
+    if ( "$argv[$num]" == "-cell") then
+	set cellparams = 1
+	set cell =
+        while ($cellparams < 7)
+	    @ numm = ${num} + ${cellparams}
+	    if ("$argv[$numm]" =~ [a-z]* ) then
+		echo "Cell parameter $cellparams must be a number" 
+		exit
+	    endif
+	    set cell = ($cell $argv[$numm]) 
+            @ cellparams = ${cellparams} + 1
+	end
+	set unitcell = ("UNIT_CELL_CONSTANTS=" $cell)
+    endif
+    if ( "$argv[$num]" == "-highres") then
+	@ numm = ${num} + 1
+	set highres = $argv[$numm]
+        set arguments = ($arguments -highres $highres)
+	if ("$highres" =~ [a-z]* ) then
+	    echo "Resolution must be a number" 
+	    exit
+	endif
+    endif
+    if ( "$argv[$num]" == "-lowres") then
+	@ numm = ${num} + 1
+	set lowres = $argv[$numm]
+        set arguments = ($arguments -lowres $lowres) 
+	if ("$lowres" =~ [a-z]* ) then
+	    echo "Resolution must be a number" 
+	    exit
+	endif
+    endif
+    if ( "$argv[$num]" == "-isigma") then
+	@ numm = ${num} + 1
+	set isigma = $argv[$numm] 
+	if ("$isigma" =~ [a-z]* ) then
+	    echo "I/SigmaI must be a number" 
+	    exit
+	endif
+    endif
+    if ( "$argv[$num]" == "-friedel") then
+	@ numm = ${num} + 1
+	if ("$argv[$numm]" =~ [Ff][Aa][Ll][Ss][Ee] ) then
+	    set friedel = FALSE
+            set anom = "anomalous on"
+	endif
+    endif
+    if ( "$argv[$num]" == "-merge") then
+	@ numm = ${num} + 1
+	if ("$argv[$numm]" =~ [Ff][Aa][Ll][Ss][Ee] ) then
+	    set merge = FALSE
+	endif
+    endif
+    if ( "$argv[$num]" == "-full") then
+	@ numm = ${num} + 1
+        set arguments = ($arguments -full) 
+	set full = 1
+    endif
+    if ( "$argv[$num]" == "-scala") then
+	@ numm = ${num} + 1
+	set scale = scala
+    endif
+    if ( "$argv[$num]" == "-wait") then
+	@ numm = ${num} + 1
+        if ($numm > $#argv) then
+            set wait = 10
+        else 
+	    set wait = $argv[$numm]
+            if ("$argv[$numm]" =~ -?[a-z]* ) then
+		set wait = 10
+		@ numm = ${num}
+            endif            
+	endif
+        set arguments = ($arguments -wait) 
+        echo "XDS will wait for missing images. It will only use one job"
+        echo 
+    endif
+    if ( "$argv[$num]" =~ -[sm]ad) then
+	@ numm = ${num} + 1
+	set phasing = `echo $argv[$num] |sed 's/-//'`
+    endif
+
+
+    @ num = ${num} + 1
+
+end
+
+echo " " 
+echo `date`
+#echo "This script is under development." 
+#echo "Please provide feedback to Ana (ana@slac.stanford.edu)"
+#echo "For more information, see http://smb.slac.stanford.edu/public/facilities/software/xds "
+echo " "
+
+#Extract information from the image name
+
+if (-e $1) then
+    if ( $1 =~ /* ) then
+	set imagepath = $1
+    else
+	set imagepath = ../$1
+
+    endif
+    #This is the image root name that will be used to build the template input to XDS. For h5 images we remove the "_data" string
+
+    set imageroot = `echo $imagepath:t:r | sed 's/\(_data\)\?_[[:digit:]]\+$//'`
+    set imagedir = `dirname $imagepath`
+
+    #If the input is a h5 master file, remove the trailing "_master" and build the full h5 image name
+    set ismasterfile=`echo $imagepath | grep "_master.h5"`
+
+    if ($ismasterfile == $imagepath) then
+        set imageroot = `echo $imageroot |sed 's/_master//'`
+        echo "It looks like a master h5 file was given as input"
+        echo "XDS will assume that the first image file is ${imageroot}_data_000001.h5"
+	echo 
+        set imagepath = "${imagedir}/${imageroot}_data_000001.h5"
+    endif
+
+    set extension = ${imagepath:e}
+
+    #Image is the file we will use to extract header information; for h5 this is the "master" file
+    set image = $imagepath    
+    if ($extension == "h5") then
+	set image = "${imagedir}/${imageroot}_master.${extension}"
+        if (! $?endimage) set endimage = `getImgHeader $image | grep NUMBER_OF_IMAGES | awk '{print $2}'`
+        set lastdiskimage = $endimage
+    endif
+    set full_nr = `echo ${imagepath:t:r} | grep -o '[[:digit:]]\+$'`
+    set startimage = `echo $full_nr | sed "s/0*//"`
+    set templateext = "`echo $full_nr | sed 's/[0-9]/\?/g'`"
+
+   #This is the input to XDS:
+   set imagetemplate = "${imagedir}/${imageroot}_${templateext}.${extension}"
+
+     set workdir = ${imageroot:t}_xds
+    # Preserve the older processing results, just in case it is useful for comparison
+    if (-d $workdir) then
+        if (-d ${imageroot:t}_xds_old) /bin/rm -fr ${imageroot:t}_xds_old 
+	mv ${imageroot:t}_xds ${imageroot:t}_xds_old
+        echo "Moving existing ${imageroot:t}_xds to ${imageroot:t}_xds_old"
+        echo 
+    endif 
+    echo "Creating directory $workdir"
+    echo
+    mkdir $workdir
+    
+    cd $workdir
+
+    #get latest image in image directory, make it last image to process if last image not provided 
+    set list = `find $imagedir -maxdepth 1 -name ${imageroot}'*_[0-9]*'.${extension} | sort -r`
+    if !($?lastdiskimage) set lastdiskimage = `echo $list[1]:r | sed 's/^.*_0*//g'`
+    if !($?endimage) set endimage = $lastdiskimage
+    #Do not use the most image written to disk if it is more recent than the last image
+    if ($lastdiskimage > $endimage) set lastdiskimage = $endimage
+
+else
+    echo "Image $1 does not exist"
+endif
+
+
+# check images
+
+if ($endimage == $startimage) then
+    echo "More than two images are required for autoindexing"
+    exit
+endif
+
+set startimage2 = $startimage
+if ($endimage < $startimage) then
+    set startimage = $endimage
+    set endimage = $startimage2
+endif
+
+echo "Input: Image template= $imagetemplate, startimage= $startimage, endimage=$endimage"
+
+echo
+
+# check for unit cell
+set getindex = 0
+
+if (($unitcell[1] != "" ) && ($sgnumber == 0))  then
+    set sym = "SPACE_GROUP_NUMBER= 1"
+    echo
+    echo "Warning: No space group number given. P1 will be used to integrate the data."
+    echo
+    #set unitcell =
+endif
+
+if (( $unitcell[1] == "" ) && ($sgnumber != 0))  then
+    echo
+    echo "Warning: The unit cell was not supplied. The space group $sgnumber will be only used for scaling with XSCALE."
+    set copysg = 
+    set sym = "SPACE_GROUP_NUMBER= 0"
+endif
+
+if (($unitcell[1] != "" ) && ($sgnumber != 0))  then
+    set getindex = 1
+endif
+    
+#echo $unitcell
+
+set format = 
+#if ($extension == "mccd") then
+#    set format = "DIRECT TIFF"
+#    endif
+
+#
+#
+# Make the XDS input file
+#
+#Extract information from header:
+
+#echo $image
+set NX = `getImgHeader $image | grep SIZE2 | awk '{print $2}'`
+set NY = `getImgHeader $image | grep SIZE1 | awk '{print $2}'`
+
+# beam center
+set beam_x = `getImgHeader $image | grep BEAM_CENTER_X | awk '{print $2}'`
+set beam_y = `getImgHeader $image | grep BEAM_CENTER_Y | awk '{print $2}'`
+set header_convention = `getImgHeader $image | grep HEADER_CONVENTION | awk '{print $2}'`
+
+# pixel size
+set QX = `getImgHeader $image | grep PIXEL_SIZE | awk '{print $2}'`
+set QY = `getImgHeader $image | grep PIXEL_SIZE | awk '{print $2}'`
+
+#Other
+set dist = `getImgHeader $image | grep DISTANCE | awk '{print $2}'`
+set range = `getImgHeader $image | grep OSC_RANGE | awk '{print $2}'`
+set phistart = `getImgHeader $image | grep OSC_START | awk '{print $2}'`
+set wave = `getImgHeader $image | grep WAVELENGTH | awk '{print $2}'`
+set overload_cutoff = `getImgHeader $image |grep OVERLOAD_CUTOFF |awk '{printf "%d",$2}'`
+set detectortype = `getImgHeader $image |grep "DETECTOR " |awk '{print $2}'`
+set exptime = `getImgHeader $image |grep "EXPOSURE " |awk '{print $3}'`
+if ($wait == 10) set wait = `echo "$wait +$exptime" | bc ` 
+if ($wait != "") then 
+    set waitmessage = "SECONDS= $wait"
+    echo "XDS will wait for new images for $wait seconds"
+    echo
+endif 
+
+#echo "Detector is $detectortype"
+#Locate the images number needed for spot searching for autoindexing
+#We want three ranges, of 5 degrees each if possible
+
+set endphi = `echo "$phistart + 10" | bc ` 
+
+set spotendimage1 = `${XDS_HOME}/find_img.pl -startimg $startimage -osc $range -startphi $phistart -endphi $endphi`
+set diff = `echo "$spotendimage1 - $startimage" | bc `
+
+set endphi = `echo "$phistart + 90" | bc `
+set spotendimage3 = `${XDS_HOME}/find_img.pl -startimg $startimage -osc $range -startphi $phistart -endphi $endphi`
+#echo $spotendimage3 $endimage
+if ($spotendimage3 > $lastdiskimage) set spotendimage3 = $lastdiskimage
+set spotstartimage3 = `echo $spotendimage3 $diff | awk '{print $1 - $2}'`
+
+set spotstartimage2 = `echo "($spotstartimage3 + $spotendimage1)/2 - $diff/2" | bc `
+set spotendimage2 = `echo $spotstartimage2 $diff | awk '{print $1 + $2}'`
+
+#
+echo > XDS.INP
+
+echo "! " >> XDS.INP
+echo "! Job definition parameters" >> XDS.INP
+echo "! " >> XDS.INP
+echo "NAME_TEMPLATE_OF_DATA_FRAMES= $imagetemplate $format" >> XDS.INP
+echo "DATA_RANGE= $startimage $endimage" >> XDS.INP
+
+@ diff = `echo "$endimage - $startimage" | bc `
+
+
+if ($spotstartimage2 < $spotendimage1) then
+    echo "SPOT_RANGE= $startimage $lastdiskimage ">> XDS.INP
+    echo "Image range used for autoindexing:"
+    echo $startimage $lastdiskimage
+    echo
+else 
+    echo "SPOT_RANGE= $startimage $spotendimage1" >> XDS.INP
+    echo "SPOT_RANGE= $spotstartimage2 $spotendimage2" >> XDS.INP
+    echo "SPOT_RANGE= $spotstartimage3 $spotendimage3" >> XDS.INP
+    echo "Image ranges used for autoindexing:"
+    echo $startimage $spotendimage1 
+    echo $spotstartimage2 $spotendimage2 
+    echo $spotstartimage3  $spotendimage3
+    echo
+endif
+
+#Number of processors in the machine
+set nproc = `cat /proc/cpuinfo | grep processor | wc -l`
+set mnproc = `echo "$nproc/8" | bc `
+
+echo "JOB= XYCORR INIT COLSPOT IDXREF " >> XDS.INP
+echo "MAXIMUM_NUMBER_OF_PROCESSORS= $mnproc " >> XDS.INP
+echo "MAXIMUM_NUMBER_OF_JOBS= 8 " >> XDS.INP
+
+#
+# detector parameters
+#
+echo "! " >> XDS.INP
+echo "! Detector parameters" >> XDS.INP
+echo "! " >> XDS.INP
+echo "DIRECTION_OF_DETECTOR_X-AXIS= 1.0 0.0 0.0" >> XDS.INP
+echo "DIRECTION_OF_DETECTOR_Y-AXIS= 0.0 1.0 0.0" >> XDS.INP
+#Use all pixels to the corners
+echo "TRUSTED_REGION=0.0 1.41"  >> XDS.INP     
+
+#Should use detectorype for all of these
+
+if ($detectortype == "ADSC") then
+   echo "DETECTOR=ADSC MINIMUM_VALID_PIXEL_VALUE=1 OVERLOAD=$overload_cutoff" >> XDS.INP
+else if ($detectortype == "MARCCD325") then   
+   echo "DETECTOR=MARCCD MINIMUM_VALID_PIXEL_VALUE=1 OVERLOAD=$overload_cutoff" >> XDS.INP
+else if (($extension == "cbf") ||($extension == "h5")) then 
+    echo "MINIMUM_NUMBER_OF_PIXELS_IN_A_SPOT=3 " >> XDS.INP
+    echo "NUMBER_OF_PROFILE_GRID_POINTS_ALONG_ALPHA/BETA=13" >> XDS.INP 
+    echo "NUMBER_OF_PROFILE_GRID_POINTS_ALONG_GAMMA=13  " >> XDS.INP  
+    if ($detectortype == "PILATUS") then
+	echo "DETECTOR=PILATUS MINIMUM_VALID_PIXEL_VALUE=0 OVERLOAD=$overload_cutoff " >> XDS.INP
+	echo "SENSOR_THICKNESS=0.32" >> XDS.INP
+    else if ($detectortype == "Dectris") then
+        if ($extension == "h5") then
+	    echo  "LIB= /home/sw/XDS/plugin/durin-plugin.so" >> XDS.INP
+	endif
+	echo "DETECTOR=EIGER MINIMUM_VALID_PIXEL_VALUE=0 OVERLOAD=$overload_cutoff " >> XDS.INP
+	echo "SENSOR_THICKNESS=0.45" >> XDS.INP
+    endif
+endif
+
+#
+# detector paramters from the image header
+# 
+
+# print relevant information
+echo "NX= $NX NY= $NY QX= $QX QY= $QY" >> XDS.INP
+
+# for debugging
+# echo "beam center x = $beam_x beam center y = $beam_y"
+
+# calculate origin
+# generates values that have more significant digits than the previous version
+
+if (($header_convention == "") || ($header_convention != "SSRL_2.0")) set header_convention = $detectortype
+
+set ORGX = `${XDS_HOME}/calc_origin.pl $header_convention x $NX $beam_x $QX`
+set ORGY = `${XDS_HOME}/calc_origin.pl $header_convention y  $NY $beam_y $QY`
+
+echo "ORGX= $ORGX ORGY= $ORGY" >> XDS.INP
+
+# experimental parameters
+echo "!" >> XDS.INP
+echo "! Experiment parameters" >> XDS.INP
+echo "!" >> XDS.INP
+
+# experimental parameters from image header
+
+
+echo "DETECTOR_DISTANCE= $dist" >> XDS.INP
+echo "OSCILLATION_RANGE= $range" >> XDS.INP
+echo "X-RAY_WAVELENGTH= $wave" >> XDS.INP
+echo "ROTATION_AXIS= 1.0  0.0 0.0" >> XDS.INP
+echo "INCIDENT_BEAM_DIRECTION=0.0 0.0 1.0" >> XDS.INP
+
+
+###### The polarization should be beamline dependent. Put in the todo list...
+######
+echo "FRACTION_OF_POLARIZATION=0.9" >> XDS.INP
+echo "POLARIZATION_PLANE_NORMAL= 0.0 1.0 0.0" >> XDS.INP
+######
+
+# Air should be corrected based on energy, needs to investigate. Put in the todo list: ok
+# When comment out AIR, XDS calculates the proper fraction of intensity loss by air absorption
+echo "! AIR=0.001 " >> XDS.INP 
+echo "! " >> XDS.INP
+echo "! Crystal parameters" >> XDS.INP
+echo "! " >> XDS.INP
+echo "INCLUDE_RESOLUTION_RANGE= $lowres $highres" >> XDS.INP
+echo "$sym" >> XDS.INP
+echo "FRIEDEL'S_LAW= $friedel" >> XDS.INP
+echo "$unitcell" >> XDS.INP
+echo "$waitmessage" >> XDS.INP
+#
+
+### Make the XSCALE input file
+
+echo > XSCALE.INP
+
+echo "! " >> XSCALE.INP
+echo "! Scaling parameters" >> XSCALE.INP
+echo "! " >> XSCALE.INP
+echo "OUTPUT_FILE= XDS_SCALE.HKL" >> XSCALE.INP
+echo "INPUT_FILE= XDS_ASCII.HKL" >> XSCALE.INP
+echo "! Uncomment the following keyword if you want to apply dose correction to individual reflections." >> XSCALE.INP
+echo "! Beware: this does not always work. See http://strucbio.biologie.uni-konstanz.de/xdswiki/index.php/XSCALE#for_individual_reflections" >> XSCALE.INP
+echo "! CRYSTAL_NAME= ${imageroot:t}" >> XSCALE.INP
+echo "MERGE= $merge"  >> XSCALE.INP
+echo "FRIEDEL'S_LAW= $friedel" >> XSCALE.INP
+echo "MAXIMUM_NUMBER_OF_PROCESSORS= 8 " >> XSCALE.INP
+
+    
+### Make the XDSCONV input file
+
+echo > XDSCONV.INP
+
+echo "! " >> XDSCONV.INP
+echo "! Output file format conversion" >> XDSCONV.INP
+echo "! " >> XDSCONV.INP
+echo "OUTPUT_FILE= XDS_CONV.HKL SHELX" >> XDSCONV.INP
+echo "! OUTPUT_FILE= XDS_CONV.HKL CNS" >> XDSCONV.INP
+echo "INPUT_FILE= XDS_SCALE.HKL" >> XDSCONV.INP
+echo "GENERATE_FRACTION_OF_TEST_REFLECTIONS= 0.05" >> XDSCONV.INP
+echo "WILSON_STATISTICS= TRUE" >>  XDSCONV.INP
+echo "FRIEDEL'S_LAW= $friedel" >> XDSCONV.INP
+
+
+# Run XDS
+#
+#
+echo Running `which xds_par` 
+echo "Input files and results will be stored in the $workdir directory"
+echo "See the file $workdir/$workdir.log to find out the job status"
+echo "Detailed integration and postrefinement results can be found in INTEGRATE.LP and CORRECT.LP"
+echo
+echo "Autoindexing..."
+xds_par > $workdir.log 
+
+#Was there an error in the autoindexing?
+if (! -e XPARM.XDS ) then
+    echo
+    echo "Autoindex failed catastrophically. See $workdir/IDXREF.LP. Integration cannot proceed!"
+    echo "If you know the symmetry and unit cell, try providing it in the command line."
+    echo "You can also edit $workdir/XDS.INP and use different options for autoindexing:" 
+    echo "See http://smb.slac.stanford.edu/facilities/software/xds or http://strucbio.biologie.uni-konstanz.de/xdswiki/"
+    echo
+    exit
+endif
+
+set badword = "!""!""!"" ERROR ""!""!""!"
+set test = `grep ERROR IDXREF.LP |  awk ' END {print $1" "$2" "$3}'` 
+if ( "$test" =~ "$badword") then
+    echo
+    echo "Autoindex failed. See $workdir/IDXREF.LP. "
+    echo "Will try integration anyway"
+else
+    echo "Autoindexing done. See $workdir/IDXREF.LP"
+endif
+
+cp XDS.INP XDS_INDEX.INP
+
+#Do the rest of the jobs afterintegrating
+sed -i -e "s/^JOB=.*/JOB= DEFPIX INTEGRATE CORRECT/" XDS.INP
+echo
+echo "Starting full integration..." 
+xds_par >>  $workdir.log
+
+#Was there an error in the integration?
+set test = `grep ERROR CORRECT.LP |  awk ' END {print $1" "$2" "$3}'` 
+if ( "$test" =~ "$badword")  then
+    echo
+    echo "Integration failed. See $workdir/CORRECT.LP"
+    exit
+endif
+
+if ($full == 1) then
+    cp GXPARM.XDS XPARM.XDS
+    cp GX-CORRECTIONS.cbf X-CORRECTIONS.cbf
+    cp GY-CORRECTIONS.cbf Y-CORRECTIONS.cbf
+    echo
+    echo "Reintegrating data set using refined parameters..."
+    xds_par >>  $workdir.log
+endif
+
+echo "XDS has finished. See file: $workdir/CORRECT.LP."
+
+if ($sgnumber != 0) then 
+    echo "SPACE_GROUP_NUMBER= $sgnumber" >> XSCALE.INP
+    set cell = ` grep "UNIT_CELL_CONSTANTS=" XDS_ASCII.HKL | awk '{print $2" "$3" "$4" "$5" "$6" "$7}' ` 
+#    echo 
+#    echo "The cell used for processing was $cell." 
+#    echo "If you choose a different lattice for scaling you will need to reindex the data and provide the unit cell."
+#    echo
+    echo "UNIT_CELL_CONSTANTS= $cell" >> XSCALE.INP
+endif
+
+echo
+echo "Scaling the data with XSCALE"
+xscale_par >> $workdir.log
+
+#Was there an error in the scaling?
+set test = `grep ERROR XSCALE.LP |  awk ' END {print $1" "$2" "$3}'` 
+if ( "$test" =~ "$badword") then
+    echo
+    echo "Scaling failed. See $workdir/XSCALE.LP"
+    exit
+endif
+echo "XSCALE has finished. See file: $workdir/XSCALE.LP"
+
+echo "If you wish to run XDSCONV (to generate data for SHELX or CNS), edit $workdir/XDSCONV.INP "
+echo " and run it by typing "\"xdsconv\" "in the $workdir directory" 
+
+#xdsconv >> $workdir.log
+
+echo
+echo "Transforming output to mtz with POINTLESS"
+echo "pointless ${copysg} XDSIN INTEGRATE.HKL HKLOUT ${imageroot:t}_xds.mtz <<EOF > ${imageroot:t}_pointless.log" > pointless.com 
+echo "SETTING SYMMETRY-BASED" >> pointless.com
+echo "END" >> pointless.com
+echo "EOF" >> pointless.com
+
+source pointless.com
+
+if ($status == 0) then
+    echo "POINTLESS finished. See $workdir/${imageroot:t}_pointless.log"
+    echo
+    echo "Scaling and merging data with ${scale}"
+else
+    echo
+    echo "POINTLESS failed.See $workdir/${imageroot:t}_pointless.log".
+    exit 1
+endif 
+
+echo "$scale hklin ${imageroot:t}_xds.mtz hklout ${imageroot:t}_$scale.mtz ANOMPLOT ${imageroot:t}_$scale.anomplot \\" > $scale.com
+echo "CORRELPLOT ${imageroot:t}_$scale.correlplot NORMPLOT ${imageroot:t}_$scale.normplot  \\">> $scale.com 
+echo "ROGUEPLOT ${imageroot:t}_$scale.rogueplot SCALES ${imageroot:t}_$scale.scales \\">> $scale.com 
+echo "ROGUES ${imageroot:t}_$scale.rogues <<EOF> ${imageroot:t}_$scale.log" >> $scale.com 
+echo "$anom" >> $scale.com
+echo "END" >> $scale.com
+echo "EOF" >> $scale.com
+
+source $scale.com 
+
+if ($status == 0) then
+    echo "$scale finished. See $workdir/${imageroot:t}_$scale.log"
+else
+    echo "$scale failed. See $workdir/${imageroot:t}_$scale.log"
+    exit 1
+endif
+
+set RESOL = 
+
+if ($isigma != "") then
+    set resol = `awk -v isigma=$isigma -f ${XDS_HOME}/get_resolution.awk  ${imageroot:t}_$scale.log`
+
+    if ($resol != 0) then 
+        set RESOL = "RESOL $resol"
+	echo "Re-running scaling and merging data with $scale with resolution cutoff of $resol"
+        echo
+	echo "$scale hklin ${imageroot:t}_xds.mtz hklout ${imageroot:t}_$scale.mtz ANOMPLOT ${imageroot:t}_$scale.anomplot \\" > ${scale}_cut.com
+	echo "CORRELPLOT ${imageroot:t}_$scale.correlplot NORMPLOT ${imageroot:t}_$scale.normplot  \\">> ${scale}_cut.com 
+	echo "ROGUEPLOT ${imageroot:t}_$scale.rogueplot SCALES ${imageroot:t}_$scale.scales \\">> ${scale}_cut.com 
+	echo "ROGUES ${imageroot:t}_$scale.rogues <<EOF> ${imageroot:t}_${scale}_cut.log" >> ${scale}_cut.com
+	echo "$RESOL "  >> ${scale}_cut.com
+        echo "$anom " >>  ${scale}_cut.com
+	echo "END" >> ${scale}_cut.com
+	echo "EOF" >> ${scale}_cut.com 
+
+	source ${scale}_cut.com
+	echo "$scale finished. See $workdir/${imageroot:t}_${scale}_cut.log"
+    endif
+endif
+
+echo
+echo "Calculating structure factors with TRUNCATE"
+
+echo "truncate hklin ${imageroot:t}_$scale.mtz hklout ${imageroot:t}_truncate.mtz <<EOF> ${imageroot:t}_truncate.log" > truncate.com
+echo "$RESOL" >> truncate.com
+echo "END" >> truncate.com
+echo "EOF" >> truncate.com
+
+source truncate.com 
+
+echo "TRUNCATE finished. See $workdir/${imageroot:t}_truncate.log"
+echo
+echo `date`
+if ($phasing != "") then
+
+    #Input for structure solution
+    set cell = `grep "Unit cell:" ${imageroot:t}_aimless.log | awk '{print $3" "$4" "$5" "$6" "$7" "$8}'`
+    set spag = `grep "Space group:"  ${imageroot:t}_aimless.log | awk '{print $3 $4 $5 $6}'`
+    set spagn = `grep "Space group ="  ${imageroot:t}_pointless.log | awk  -F "'" '{print $3}' | sed 's/[^0-9]//g'`
+
+    #Get out of the working directory
+    cd ..    
+
+   if ($phasing == "sad")  then
+	${XDS_HOME}/solve_structure_lite $workdir/${imageroot:t}_truncate.mtz -cell $cell -symm $spag
+        echo "Attempting structure solution: 	xds/solve_structure_lite $workdir/${imageroot:t}_truncate.mtz -cell $cell -symm $spag"
+    endif
+   if ($phasing == "mad")  then 
+ 
+	set madfile =
+	set madset = `echo $imageroot | sed 's/_E[123]$//'`
+#	echo $madset
+#        echo $imagedir
+        set imagedir = `echo $imagedir | sed 's/^\.\././g'`
+#        echo ${imagedir}/${madset}_E1_${full_nr}.$extension
+
+	foreach file (${imagedir}/${madset}_E*_${full_nr}.$extension)
+            echo $file
+	    set madroot = `echo $file:t:r | sed 's/\(_data\)\?_[[:digit:]]\+$//'`
+	    if !(-e ${madroot}_xds ) then
+                echo
+                echo "Processing data set $file with command: xds/autoxds $file $arguments -cell $cell -symm $spagn"
+                echo         
+		autoxds $file $arguments -cell $cell -symm $spagn
+	    endif
+	    set madfile = ($madfile ${madroot}_xds/${madroot}_xds.mtz)    
+        end
+        echo
+	echo "Attempting structure solution:  xds/solve_structure_lite $madfile -cell $cell -symm $spag"
+	$XDS_HOME/solve_structure_lite $madfile -cell $cell -symm $spag
+    endif
+endif 

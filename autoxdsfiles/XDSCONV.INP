@@ -1,0 +1,57 @@
+!*****************************************************************************
+! Program XDSCONV converts XDS-files to serve as input to structure solution
+! and refinement program packages.
+! XDSCONV can produce files for the following target software-packages :
+!    SHELX
+!    CNS
+!    CCP4    output already in F's as required by the CCP4 package
+!    IALL    output in I's as required by 'truncate' of the CCP4 package
+!    FALL
+!    XtalView
+! For details see chapter 'XDSVONV:Output formats' of the XDS documentation.
+!
+! The converted XDS reflection files may inherit test-reflections previously
+! used for calculation of the free R-factor by any of the packages.
+! If required, XDSCONV also converts intensities to structure factors.
+!
+! File XDSCONV.INP contains named arguments for running XDSCONV.
+! Characters in a line to the right of an exclamation mark are comment.
+!
+! NOTE: Each input line has 80 characters. Parameters and values placed
+!       outside this range become invisible to XDSCONV.
+!
+!
+! EXAMPLE of XDSCONV.INP for converting MAD data sets to CNS input format
+! =======================================================================
+!
+!Assume that three data sets collected from a selenomethionyl protein
+!crystal at different wavelengths are available from a previous run of
+!the scaling program XSCALE (XSCALE output data sets ip.ahkl, pk.ahkl,
+!and rm.ahkl; see example in xscale.man).
+!Each of the three intensity data sets is converted by a separate run
+!of XDSCONV into a structure factor data set in a format acceptable to
+!CNS. The input parameter values for XDSCONV.INP are shown below for
+!the conversion ip.ahkl --> ip.cv . In a similar way the other two
+!data sets, pk.cv and rm.cv, are obtained by running XDSCONV after the
+!appropriate changes to XDSCONV.INP have been made. The converted files
+!ip.cv, pk.cv, and rm.cv  may then be used directly for input to CNS
+!(CNS input file "merge.inp").
+!*****************************************************************************
+SPACE_GROUP_NUMBER=5
+UNIT_CELL_CONSTANTS=228.366 69.910 113.550   90.000  97.570  90.000
+
+!name, type, and resolution window (for accepting reflections) of XDS-file
+INPUT_FILE=ip.ahkl  XDS_ASCII 20 2.5
+
+!File-name, target software-package, and validity of Friedel's law
+OUTPUT_FILE=ip_shelx.cv  SHELX  FRIEDEL'S_LAW=FALSE !TRUE
+
+!This creates new test-reflections from a fraction of the input reflections
+!GENERATE_FRACTION_OF_TEST_REFLECTIONS=0.05
+
+!If you want to keep old test-reflections (all or only a fraction of them)
+!INHERIT_TEST_REFLECTIONS_FROM_FILE=old.hkl SHELX
+!INHERIT_FRACTION_OF_TEST_REFLECTIONS=1.0 !Default is to keep them all (1.0)
+
+!Specify whether intensity data obey Wilson statistics or not. Optional.
+!WILSON_STATISTICS=FALSE !TRUE   !Default is TRUE

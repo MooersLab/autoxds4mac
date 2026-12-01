@@ -1,0 +1,34 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Editor backup and lock files
+*~
+\#*\#
+.\#*
+*.swp
+*.bak
+
+# Python
+__pycache__/
+*.pyc
+
+# Archives and version-control leftovers
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+CVS/
+
+# Files from the SSRL distribution that are not part of this repository:
+# the Linux-only getImgHeader binary and a copyrighted journal article
+autoxdsfiles/getImgHeader
+*.pdf
+
+# Output from processing runs
+*_xds/
+*_xds_old/
+merge/
+merge_old/

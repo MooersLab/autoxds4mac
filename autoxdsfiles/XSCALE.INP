@@ -1,0 +1,29 @@
+!*****************************************************************************
+!      EXAMPLE of XSCALE.INP for scaling MAD data sets
+!
+! For further explanations see 'xscale.man'.
+! Characters in a line to the right of an exclamation mark are comment.
+!*****************************************************************************
+ MAXIMUM_NUMBER_OF_PROCESSORS=16!<33;ignored by single cpu version of xscale
+
+ RESOLUTION_SHELLS= 10 6 5 4 3 2.7 2.6 2.0 1.9 1.5
+ SPACE_GROUP_NUMBER=168
+ UNIT_CELL_CONSTANTS=90.34 90.34 45.36  90.000  90.000  120.000
+!REIDX=0  1  1  0  0 -1  0  0  1  0  0  0
+
+!0-DOSE_SIGNIFICANCE_LEVEL=0.10
+
+!Defines first scaled data set (at minimum of f')
+ OUTPUT_FILE=out.ahkl  FRIEDEL'S_LAW=FALSE !TRUE
+!file-name, type, resolution range, (WEIGHT=),(DELFRM=),(NBATCH=)
+ INPUT_FILE= ./XDS_ASCII.HKL  XDS_ASCII 20 1.5
+
+!Defines second scaled data set (at maximum of f'')
+!OUTPUT_FILE=out.ahkl  FRIEDEL'S_LAW=FALSE !TRUE
+!INPUT_FILE= ./XDS_ASCII.HKL  XDS_ASCII 20 2.5
+
+!Defines third scaled data set (remote from absorption edge)
+!OUTPUT_FILE=rm.ahkl  FRIEDEL'S_LAW=FALSE !TRUE
+!INPUT_FILE=*../rm/xds_a/XDS_ASCII.HKL  XDS_ASCII 20 2.5
+!CRYSTAL_NAME=Seleno1 !STARTING_DOSE=0.0* DOSE_RATE=1.0*
+!INPUT_FILE= ../rm/xds_b/XDS_ASCII.HKL  XDS_ASCII 20 2.5
